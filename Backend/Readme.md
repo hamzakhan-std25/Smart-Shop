@@ -1,28 +1,63 @@
 
-## Run the Server with Uvicorn
+# Backend Setup
 
-Use Uvicorn to serve the application locally:
-• Development mode (auto-reloads on code changes):
+This backend is built with FastAPI and served with Uvicorn.
+
+## Prerequisites
+
+- Python 3.10 or newer
+- `pip`
+
+## Installation
+
+Create and activate a virtual environment:
+
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate
+```
+
+Install the project dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+## Running the Server
+
+### Development
+
+Run the server with auto-reload enabled:
 
 ### bash
-
+```bash
 uvicorn main:app --reload
+```
+Alternatively, use the FastAPI CLI:
 
-Use code with caution.
-(Alternatively, FastAPI's built-in CLI runs fastapi dev main.py.)
-• Production mode (no reload, binds to all network interfaces):
+Use code with caution. (Or use fastapi run main.py.)
+
+
+### Production
+
+Start the server on all network interfaces:
 
 ### bash
 
+ ```bash
 uvicorn main:app --host 0.0.0.0 --port 8000
+```
 
-Use code with caution.
-(Or use fastapi run main.py.)
+Alternatively:
 
-## Verify & Test
+```bash
+fastapi run main.py
+```
 
-Once running, open your browser to:
+## Verify the Server
 
-• API Root: http://127.0.0.1:8000
+Once the server is running, open:
 
-• Interactive Swagger Docs:  http://127.0.0.1:8000/docs (auto-generated for testing endpoints)
+- API root: http://127.0.0.1:8000
+- Interactive Swagger documentation: http://127.0.0.1:8000/docs
+- Alternative ReDoc documentation: http://127.0.0.1:8000/redoc
