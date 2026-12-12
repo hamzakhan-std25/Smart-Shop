@@ -1,0 +1,83 @@
+
+# Dependencies
+node_modules/
+.pnp/
+.pnp.*
+vendor/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+*.crt
+
+# Production and build output
+dist/
+build/
+out/
+.next/
+.nuxt/
+.output/
+.svelte-kit/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+
+# Caches and temporary files
+.cache/
+.parcel-cache/
+.turbo/
+.vercel/
+.vite/
+tmp/
+temp/
+*.tmp
+*.temp
+*.log
+logs/
+debug/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+ENV/
+
+# Databases and local data
+*.sqlite
+*.sqlite3
+*.db
+*.local
+
+# IDEs and editors
+.idea/
+.vscode/
+!.vscode/settings.example.json
+*.swp
+*.swo
+*.swn
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local deployment and tooling files
+.serverless/
+.aws-sam/
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# Package manager logs and lockfile debug files
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
