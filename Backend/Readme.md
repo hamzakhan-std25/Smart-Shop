@@ -62,3 +62,13 @@ Once the server is running, open:
 - API root: http://127.0.0.1:8000
 - Interactive Swagger documentation: http://127.0.0.1:8000/docs
 - Alternative ReDoc documentation: http://127.0.0.1:8000/redoc
+
+
+# Update models and migrate database cmd
+## run the following commands after update models   
+```bash
+ - python -m alembic revision --autogenerate -m "create users table"
+```
+```bash
+ - python -m alembic upgrade head
+```

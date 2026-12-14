@@ -1,22 +1,40 @@
-# App factory, middleware, exception handlers
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import text
+
+from app.admin import setup_admin
+from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
+from app.db.database import get_db
+from app.routers import auth
 
 app = FastAPI(title="AI Clothing Store API")
 
 register_exception_handlers(app)
 
+app.include_router(auth.router)
+setup_admin(app)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=[settings.FRONTEND_URL],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
-@app.get("/api/health")
-async def health_check():
-    return {"status": "ok", "service": "ecommerce-api"}
+@app.get("/health")
+async def health_check(db: AsyncSession = Depends(get_db)):
+    await db.execute(text("SELECT 1"))
+    pgvector_version = await db.scalar(
+        text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+    )
+    return {
+        "status": "ok",
+        "database": "connected",
+        "service": "ecommerce_api",
+        "pgvector": pgvector_version or "not_enabled",
+    }
