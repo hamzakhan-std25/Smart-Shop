@@ -9,7 +9,7 @@ from app.core.config import settings
 engine = create_async_engine(
     settings.DATABASE_URL,
     poolclass=NullPool,
-    connect_args={"statement_cache_size": 0},
+    connect_args={"ssl": "require", "statement_cache_size": 0},
 )
 
 AsyncSessionLocal = async_sessionmaker(
