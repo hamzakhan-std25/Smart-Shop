@@ -1,3 +1,18 @@
+[tool.fastapi]
+entrypoint = "app.main:app"
+
+[tool.deptry.per_rule_ignores]
+DEP002 = [
+    "asyncpg",
+    "alembic",
+    "pytest-asyncio",
+    "pytest-cov",
+]
+DEP004 = [
+    "pytest",
+    "httpx",
+]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
@@ -24,6 +39,7 @@ ignore = ["B008"]
 asyncio_mode = "auto"
 testpaths = ["test"]
 pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.run]
 source = ["app"]

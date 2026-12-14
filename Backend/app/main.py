@@ -1,10 +1,14 @@
 # App factory, middleware, exception handlers
+from app.core.exceptions import register_exception_handlers
+
 
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(title="AI Clothing Store API")
+
+register_exception_handlers(app)
 
 app.add_middleware(
     CORSMiddleware,
