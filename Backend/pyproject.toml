@@ -1,0 +1,33 @@
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = [
+    "venv",
+    ".venv",
+    "__pycache__",
+    "alembic",        # Ignores auto-generated database migration files later
+]
+
+
+[tool.ruff.lint]
+select = [
+    "E",   # Standard PEP 8 style errors
+    "F",   # Unused imports and undefined variables
+    "I",   # Auto-sorts imports cleanly
+    "UP",  # Upgrades syntax to modern Python 3.12
+    "B",   # Catches common Python bugs
+]
+# Allows FastAPI's Depends() inside route parameters without triggering B008 warnings
+ignore = ["B008"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["test"]
+pythonpath = ["."]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/__init__.py"]
+
+[tool.coverage.report]
+show_missing = true

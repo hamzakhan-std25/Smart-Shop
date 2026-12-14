@@ -31,7 +31,8 @@ Run the server with auto-reload enabled:
 
 ### bash
 ```bash
-uvicorn main:app --reload
+uvicorn app.main:app --reload
+
 ```
 Alternatively, use the FastAPI CLI:
 
