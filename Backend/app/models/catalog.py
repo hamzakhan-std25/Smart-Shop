@@ -19,6 +19,12 @@ class Category(Base):
 
     products: Mapped[list["Product"]] = relationship(back_populates="category")
 
+    def __str__(self) -> str:
+        return self.name
+
+    def __repr__(self) -> str:
+        return f"<Category {self.name!r}>"
+
 
 class Product(Base):
     __tablename__ = "products"
@@ -37,6 +43,12 @@ class Product(Base):
     )
 
 
+    def __str__(self) -> str:
+        return self.title
+
+    def __repr__(self) -> str:
+        return f"<Product {self.title!r}>"
+
 class ProductVariant(Base):
     __tablename__ = "product_variants"
 
@@ -50,3 +62,10 @@ class ProductVariant(Base):
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     product: Mapped["Product"] = relationship(back_populates="variants")
+
+    def __str__(self) -> str:
+        parts = [p for p in (self.sku, self.color, self.size) if p]
+        return " - ".join(str(p) for p in parts) or f"Variant #{self.id}"
+
+    def __repr__(self) -> str:
+        return f"<ProductVariant {self.sku!r}>"
