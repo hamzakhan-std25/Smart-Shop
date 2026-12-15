@@ -6,6 +6,10 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:3000"
 
     DATABASE_URL: str
+    STRIPE_SECRET_KEY: str = ""
+    STRIPE_WEBHOOK_SECRET: str = ""
+    LOCAL_PAYMENT_WEBHOOK_SECRET: str = "dev-local-secret"
+    RESEND_API_KEY: str = ""
 
     JWT_SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"

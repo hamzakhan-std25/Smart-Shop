@@ -10,3 +10,5 @@ pgvector
 sqladmin
 itsdangerous
 ruff
+stripe 
+resend

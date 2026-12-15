@@ -11,6 +11,7 @@ from app.core.database import Base
 from app.models.user import User  # noqa: F401
 from app.models.catalog import Category, Product, ProductVariant # noqa: F401
 from app.models.cart import Cart, CartItem  # noqa: F401
+from app.models.order import Order, OrderItem  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
