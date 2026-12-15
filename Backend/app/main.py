@@ -8,14 +8,17 @@ from app.admin import setup_admin
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.db.database import get_db
-from app.routers import auth
+from app.routers import auth, cart, products
 
 app = FastAPI(title="AI Clothing Store API")
 
 register_exception_handlers(app)
 
-app.include_router(auth.router)
 setup_admin(app)
+
+app.include_router(auth.router)
+app.include_router(cart.router)
+app.include_router(products.router)
 
 app.add_middleware(
     CORSMiddleware,

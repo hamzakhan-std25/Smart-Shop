@@ -9,3 +9,4 @@ pwdlib[bcrypt]
 pgvector
 sqladmin
 itsdangerous
+ruff

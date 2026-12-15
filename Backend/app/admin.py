@@ -1,10 +1,11 @@
 import re
+from uuid import UUID
+
 from sqladmin import Admin, BaseView, ModelView, action, expose
 from sqladmin.authentication import AuthenticationBackend
 from sqlalchemy import func, select
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse
-from uuid import UUID
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine
