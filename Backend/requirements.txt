@@ -14,3 +14,4 @@ stripe
 resend
 google-genai 
 groq
+cloudinary
