@@ -1,18 +1,29 @@
+import asyncio
 import re
 from uuid import UUID
 
+import asyncio
 from sqladmin import Admin, BaseView, ModelView, action, expose
 from sqladmin.authentication import AuthenticationBackend
 from sqlalchemy import func, select
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse
+from starlette.responses import  HTMLResponse, RedirectResponse
+from markupsafe import Markup
+from starlette.datastructures import UploadFile
+from wtforms import FileField
 
+
+from wtforms import FileField
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine
 from app.core.security import hash_password, verify_password
 from app.models.catalog import Category, Product, ProductVariant
 from app.models.user import User, UserRole
+from app.services.embeddings import refresh_product_embedding
 
+
+
+from app.services.cloudinary_service import upload_variant_image
 
 def slugify(text: str) -> str:
     text = text.lower().strip()
@@ -78,6 +89,7 @@ class AdminAuth(AuthenticationBackend):
 # ---------------------------------------------------------
 class StoreControlView(BaseView):
     name = "Store Control"
+    name_plural = "Control Center"
     icon = "fa-solid fa-gauge-high"
 
     @expose("/control-center", methods=["GET"])
@@ -298,16 +310,16 @@ class ProductAdmin(ModelView, model=Product):
                         f"Slug '{slug}' is already used by another product."
                     )
 
-    async def after_model_change(
-        self, data: dict, model: Product, is_created: bool, request: Request
-    ):
-        # Phase 4.1 hook: enqueue async embedding generation for model.id
+    async def after_model_change(self, data: dict, model: Product, is_created: bool, request: Request):
+        asyncio.create_task(refresh_product_embedding(model.id))
         pass
 
 
 # ---------------------------------------------------------
 # 6. SKU, PRICING & INVENTORY CONTROL
 # ---------------------------------------------------------
+
+
 class ProductVariantAdmin(ModelView, model=ProductVariant):
     name = "Variant / SKU"
     name_plural = "Inventory & Variants"
@@ -315,6 +327,7 @@ class ProductVariantAdmin(ModelView, model=ProductVariant):
 
     column_list = [
         ProductVariant.id,
+        ProductVariant.image_url,
         ProductVariant.sku,
         ProductVariant.size,
         ProductVariant.color,
@@ -322,7 +335,9 @@ class ProductVariantAdmin(ModelView, model=ProductVariant):
         ProductVariant.stock_quantity,
     ]
     column_searchable_list = [
-        ProductVariant.sku, ProductVariant.color, ProductVariant.size,
+        ProductVariant.sku,
+        ProductVariant.color,
+        ProductVariant.size,
     ]
     column_sortable_list = [
         ProductVariant.id,
@@ -334,7 +349,26 @@ class ProductVariantAdmin(ModelView, model=ProductVariant):
     page_size = 50
     can_export = True
 
+    # Add a file upload field alongside image_url
+    form_overrides = {
+        "image_url": FileField,
+    }
+    form_args = {
+        "image_url": {
+            "label": "Product Image (Upload to Cloudinary)",
+            "description": "Upload a JPG, PNG, or WebP image.",
+        }
+    }
+
     column_formatters = {
+        ProductVariant.image_url: lambda m, a: (
+            Markup(
+                f'<img src="{m.image_url}" style="height:48px;width:36px;'
+                f'object-fit:cover;border-radius:4px;border:1px solid #e5e7eb;" />'
+            )
+            if m.image_url
+            else "—"
+        ),
         ProductVariant.sku: lambda m, a: m.sku.upper(),
         ProductVariant.price: lambda m, a: f"{m.price:,.2f}",
         ProductVariant.stock_quantity: lambda m, a: (
@@ -404,6 +438,29 @@ class ProductVariantAdmin(ModelView, model=ProductVariant):
         if data.get("stock_quantity") is not None and int(data["stock_quantity"]) < 0:
             raise ValueError("Stock quantity cannot be negative.")
 
+
+        # Handle Cloudinary upload if a file was selected
+        uploaded_file = data.get("image_url")
+        if isinstance(uploaded_file, UploadFile) and uploaded_file.filename:
+            file_bytes = await uploaded_file.read()
+            if file_bytes:
+                sku_for_name = data.get("sku") or getattr(model, "sku", "variant")
+                data["image_url"] = await upload_variant_image(file_bytes, sku_for_name)
+            else:
+                # Keep existing image on edit if no new file was uploaded
+                data["image_url"] = getattr(model, "image_url", None) if not is_created else None
+        elif not isinstance(uploaded_file, str):
+            # Keep existing image on edit when file input is left empty
+            data["image_url"] = getattr(model, "image_url", None) if not is_created else None
+
+
+        
+        if isinstance(uploaded_file, UploadFile) and uploaded_file.filename:
+            file_bytes = await uploaded_file.read()
+            if file_bytes:
+                sku_for_name = data.get("sku") or getattr(model, "sku", "variant")
+                data["image_url"] = await upload_variant_image(file_bytes, sku_for_name)
+
         sku = data.get("sku")
         if sku:
             async with AsyncSessionLocal() as db:
@@ -412,6 +469,13 @@ class ProductVariantAdmin(ModelView, model=ProductVariant):
                     stmt = stmt.where(ProductVariant.id != model.id)
                 if await db.scalar(stmt):
                     raise ValueError(f"SKU '{sku}' already exists.")
+
+    async def after_model_change(
+        self, data: dict, model: ProductVariant, is_created: bool, request: Request
+    ):
+        if model.product_id:
+            asyncio.create_task(refresh_product_embedding(model.product_id))
+
 
 
 

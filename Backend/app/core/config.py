@@ -10,6 +10,12 @@ class Settings(BaseSettings):
     STRIPE_WEBHOOK_SECRET: str = ""
     LOCAL_PAYMENT_WEBHOOK_SECRET: str = "dev-local-secret"
     RESEND_API_KEY: str = ""
+    GEMINI_API_KEY: str = ""
+    GROQ_API_KEY: str = ""
+
+    CLOUDINARY_CLOUD_NAME: str = ""
+    CLOUDINARY_API_KEY: str = ""
+    CLOUDINARY_API_SECRET: str = "" 
 
     JWT_SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"

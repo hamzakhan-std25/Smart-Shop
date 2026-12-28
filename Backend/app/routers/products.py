@@ -15,8 +15,86 @@ from app.schemas.catalog import (
     ProductDetailOut,
     ProductListItem,
 )
+from app.services.embeddings import generate_embedding
 
 router = APIRouter(prefix="/api/v1", tags=["catalog"])
+
+def reciprocal_rank_fusion(
+    keyword_ids: list,
+    vector_ids: list,
+    k: int = 60,
+) -> list:
+    scores: dict = {}
+    for rank, pid in enumerate(keyword_ids, start=1):
+        scores[pid] = scores.get(pid, 0.0) + 1.0 / (k + rank)
+    for rank, pid in enumerate(vector_ids, start=1):
+        scores[pid] = scores.get(pid, 0.0) + 1.0 / (k + rank)
+    return sorted(scores.keys(), key=lambda pid: scores[pid], reverse=True)
+
+
+@router.get("/products/search", response_model=list[ProductListItem])
+async def hybrid_search_products(
+    q: str = Query(..., min_length=1, max_length=200),
+    limit: int = Query(default=8, ge=1, le=25),
+    db: AsyncSession = Depends(get_db),
+):
+    # 1. Keyword search (full-text + ILIKE fallback)
+    kw_stmt = (
+        select(Product.id)
+        .where(
+            Product.title.ilike(f"%{q}%") | Product.description.ilike(f"%{q}%")
+        )
+        .limit(25)
+    )
+    keyword_ids = list((await db.scalars(kw_stmt)).all())
+
+    # 2. Vector semantic search
+    vector_ids: list = []
+    query_vec = await generate_embedding(q, task_type="RETRIEVAL_QUERY")
+    if query_vec is not None:
+        vec_stmt = (
+            select(Product.id)
+            .where(Product.embedding.is_not(None))
+            .order_by(Product.embedding.cosine_distance(query_vec))
+            .limit(25)
+        )
+        vector_ids = list((await db.scalars(vec_stmt)).all())
+
+    # 3. Fuse rankings via RRF
+    fused_ids = reciprocal_rank_fusion(keyword_ids, vector_ids)[:limit]
+    if not fused_ids:
+        return []
+
+    products_stmt = (
+        select(Product)
+        .where(Product.id.in_(fused_ids))
+        .options(selectinload(Product.category), selectinload(Product.variants))
+    )
+    product_map = {p.id: p for p in (await db.scalars(products_stmt)).all()}
+
+    results: list[ProductListItem] = []
+    for pid in fused_ids:
+        product = product_map.get(pid)
+        if not product:
+            continue
+        prices = [v.price for v in product.variants]
+        total_stock = sum(v.stock_quantity for v in product.variants)
+        images = [v.image_url for v in product.variants if v.image_url]
+        results.append(
+            ProductListItem(
+                id=product.id,
+                title=product.title,
+                slug=product.slug,
+                is_featured=product.is_featured,
+                category=CategoryOut.model_validate(product.category),
+                min_price=min(prices) if prices else None,
+                in_stock=total_stock > 0,
+                primary_image=images[0] if len(images) > 0 else None,
+                hover_image=images[1] if len(images) > 1 else None,
+            )
+        )
+    return results
+
 
 
 @router.get("/categories", response_model=list[CategoryOut])
@@ -107,7 +185,9 @@ async def list_products(
     )
 
 
-@router.get("/products/{slug}", response_model=ProductDetailOut)
+@router.get("/products/{slug}", 
+            response_model=ProductDetailOut 
+            )
 async def get_product_detail(slug: str, db: AsyncSession = Depends(get_db)):
     stmt = (
         select(Product)

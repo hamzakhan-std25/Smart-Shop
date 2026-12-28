@@ -6,3 +6,4 @@ httpx==0.29.0
 Ruff==0.0.285
 stripe
 resend
+cloudinary
