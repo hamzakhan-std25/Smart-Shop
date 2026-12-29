@@ -2,8 +2,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    ENVIRONMENT: str = "development"
-    FRONTEND_URL: str = "https://smart-shop-7t9f.onrender.com"
+    ENVIRONMENT: str = ""
+    FRONTEND_URL: str = ""
 
     DATABASE_URL: str
     STRIPE_SECRET_KEY: str = ""
