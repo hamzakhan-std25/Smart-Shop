@@ -8,8 +8,13 @@ from app.core.config import settings
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=False,
-    pool_pre_ping=True,
-    connect_args={"ssl": "require"},  # Keep for Neon/Supabase; remove for local Postgres
+    pool_size=5,
+    max_overflow=10,
+    pool_recycle=300,
+    connect_args={
+        "ssl": "require",
+        "statement_cache_size": 0,
+    },
 )
 
 AsyncSessionLocal = async_sessionmaker(
@@ -18,8 +23,10 @@ AsyncSessionLocal = async_sessionmaker(
     expire_on_commit=False,
 )
 
+
 class Base(DeclarativeBase):
     pass
+
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionLocal() as session:

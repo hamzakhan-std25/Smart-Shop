@@ -1,8 +1,7 @@
 
 from time import perf_counter
-from requests import Request
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import text
@@ -16,7 +15,6 @@ from app.routers import ai, auth, cart, checkout_orders, products
 app = FastAPI(title="AI Clothing Store API")
 
 register_exception_handlers(app)
-
 setup_admin(app)
 
 app.include_router(auth.router)
@@ -25,14 +23,7 @@ app.include_router(products.router)
 app.include_router(checkout_orders.router)
 app.include_router(ai.router)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[settings.FRONTEND_URL],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
+# 1. Defined FIRST -> Inner layer (runs after CORS)
 @app.middleware("http")
 async def add_process_time_header(request: Request, call_next):
     start_time = perf_counter()
@@ -43,8 +34,19 @@ async def add_process_time_header(request: Request, call_next):
 
 # Check the X-Process-Time header in your browser's DevTools Network tab:
 # • If the first request takes ~3–15s and the second immediate request takes ~0.1s, the bottleneck is cold starts (host + Neon waking up).
+# • If the first request takes ~0.1s and the second request takes ~0.1s, the bottleneck is likely due to the application code or database queries.
 # • If every request takes >0.5s, the bottleneck is region mismatch, missing indexes, or N+1 queries.
 
+
+# 2. Added LAST -> Outermost layer (intercepts OPTIONS requests first)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.FRONTEND_URL],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    max_age=3600,
+)
 
 
 @app.get("/health")
