@@ -1,9 +1,11 @@
+import asyncio
 import uuid
 
 from sqlalchemy import desc, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, joinedload
 
+from app.core.database import AsyncSessionLocal
 from app.models.catalog import Product, ProductVariant
 from app.models.order import Order
 from app.services.embeddings import generate_embedding
@@ -11,6 +13,13 @@ from app.services.embeddings import generate_embedding
 in_stock_exists = exists().where(
     ProductVariant.product_id == Product.id,
     ProductVariant.stock_quantity > 0,
+)
+
+# Shared eager-load options: 1 single JOIN, skips heavy pgvector embedding column!
+_PRODUCT_LOAD_OPTIONS = (
+    defer(Product.embedding),
+    joinedload(Product.category),
+    joinedload(Product.variants),
 )
 
 
@@ -24,13 +33,13 @@ async def retrieve_relevant_products(
 
     if query_vec is not None:
         vec_stmt = (
-        select(Product)
-        .where(Product.embedding.is_not(None), in_stock_exists)
-        .options(selectinload(Product.category), selectinload(Product.variants))
-        .order_by(Product.embedding.cosine_distance(query_vec))
-        .limit(limit)
+            select(Product)
+            .where(Product.embedding.is_not(None), in_stock_exists)
+            .options(*_PRODUCT_LOAD_OPTIONS)
+            .order_by(Product.embedding.cosine_distance(query_vec))
+            .limit(limit)
         )
-        products = list((await db.scalars(vec_stmt)).all())
+        products = list((await db.scalars(vec_stmt)).unique().all())
 
     # Fallback to keyword search if no embeddings exist yet
     if not products:
@@ -40,10 +49,10 @@ async def retrieve_relevant_products(
                 Product.title.ilike(f"%{query}%") | Product.description.ilike(f"%{query}%"),
                 in_stock_exists,
             )
-            .options(selectinload(Product.category), selectinload(Product.variants))
+            .options(*_PRODUCT_LOAD_OPTIONS)
             .limit(limit)
         )
-        products = list((await db.scalars(kw_stmt)).all())
+        products = list((await db.scalars(kw_stmt)).unique().all())
 
     cards: list[dict] = []
     for p in products:
@@ -59,7 +68,7 @@ async def retrieve_relevant_products(
                 "min_price": min(prices) if prices else None,
                 "in_stock": total_stock > 0,
                 "primary_image": images[0] if images else None,
-                "description": p.description[:180],
+                "description": (p.description or "")[:180],
                 "variants": [
                     f"{v.color}/{v.size} (${float(v.price):.2f}, stock: {v.stock_quantity})"
                     for v in p.variants
@@ -69,15 +78,19 @@ async def retrieve_relevant_products(
     return cards
 
 
-async def retrieve_recent_orders(db: AsyncSession, user_id: uuid.UUID, limit: int = 3) -> list[dict]:
+async def retrieve_recent_orders(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    limit: int = 3,
+) -> list[dict]:
     stmt = (
         select(Order)
         .where(Order.user_id == user_id)
-        .options(selectinload(Order.items))
+        .options(joinedload(Order.items))
         .order_by(desc(Order.created_at))
         .limit(limit)
     )
-    orders = (await db.scalars(stmt)).all()
+    orders = (await db.scalars(stmt)).unique().all()
     return [
         {
             "order_id": str(o.id)[:8].upper(),

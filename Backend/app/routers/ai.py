@@ -1,19 +1,16 @@
+import asyncio
 import json
 import logging
+import uuid
 
-from fastapi import APIRouter, Cookie, Depends
+from fastapi import APIRouter, Cookie, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
-from groq import AsyncGroq
-from sqlalchemy.ext.asyncio import AsyncSession
-import asyncio
 from google import genai
 from google.genai import types
-from app.core.config import settings
 
 from app.core.config import settings
-from app.core.database import get_db
-from app.core.dependencies import get_current_user
-from app.models.user import User
+from app.core.database import AsyncSessionLocal
+from app.core.dependencies import get_current_user_id
 from app.schemas.ai import AIChatRequest
 from app.services.rag_service import (
     build_system_prompt,
@@ -24,15 +21,20 @@ from app.services.rag_service import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["ai"])
 
+# Reuse a single GenAI client across requests to keep HTTP/TLS connections warm
+_genai_client = (
+    genai.Client(api_key=settings.GEMINI_API_KEY) if settings.GEMINI_API_KEY else None
+)
 
-async def _get_optional_user(
+
+def _get_optional_user_id(
     access_token: str | None = Cookie(default=None),
-    db: AsyncSession = Depends(get_db),
-) -> User | None:
+) -> uuid.UUID | None:
+    """Extracts user_id from JWT cookie in <0.1ms with zero database queries."""
     if not access_token:
         return None
     try:
-        return await get_current_user(access_token=access_token, db=db)
+        return get_current_user_id(access_token=access_token)
     except Exception:
         return None
 
@@ -41,22 +43,33 @@ def _sse(event: str, data: dict | list | str) -> str:
     payload = json.dumps(data) if not isinstance(data, str) else json.dumps({"text": data})
     return f"event: {event}\ndata: {payload}\n\n"
 
+
+
 @router.post("/ai/chat")
 @router.post("/chat/stream")
 async def chat_with_concierge(
     payload: AIChatRequest,
-    user: User | None = Depends(_get_optional_user),
-    db: AsyncSession = Depends(get_db),
+    user_id: uuid.UUID | None = Depends(_get_optional_user_id),
 ):
-    products = await retrieve_relevant_products(db, payload.message, limit=4)
-    orders = await retrieve_recent_orders(db, user.id) if user else []
+    async def fetch_products():
+        async with AsyncSessionLocal() as prod_db:
+            return await retrieve_relevant_products(prod_db, payload.message, limit=2)
+
+    async def fetch_orders():
+        if not user_id:
+            return []
+        async with AsyncSessionLocal() as order_db:
+            return await retrieve_recent_orders(order_db, user_id)
+
+    # Run product search (embedding + pgvector) and order history lookup concurrently
+    products, orders = await asyncio.gather(fetch_products(), fetch_orders())
     system_prompt = build_system_prompt(products, orders)
 
     async def event_stream():
-        # 1. Send clickable product metadata immediately
+        # 1. Send clickable product metadata immediately before LLM starts generating
         yield _sse("products", products)
 
-        if not settings.GEMINI_API_KEY:
+        if not _genai_client:
             yield _sse(
                 "token",
                 "AI chat is running without GEMINI_API_KEY configured. "
@@ -66,7 +79,6 @@ async def chat_with_concierge(
             return
 
         try:
-            client = genai.Client(api_key=settings.GEMINI_API_KEY)
             contents = [
                 types.Content(
                     role="model" if m.role == "assistant" else "user",
@@ -81,7 +93,7 @@ async def chat_with_concierge(
                 )
             )
 
-            stream = await client.aio.models.generate_content_stream(
+            stream = await _genai_client.aio.models.generate_content_stream(
                 model="gemini-3.5-flash-lite",
                 contents=contents,
                 config=types.GenerateContentConfig(

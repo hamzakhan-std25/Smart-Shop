@@ -4,12 +4,12 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, load_only
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.models.cart import Cart, CartItem
-from app.models.catalog import ProductVariant
+from app.models.catalog import Product, ProductVariant
 from app.models.user import User
 from app.schemas.cart import (
     CartItemInput,
@@ -23,19 +23,25 @@ from app.schemas.cart import (
 
 router = APIRouter(prefix="/api/v1/cart", tags=["cart"])
 
-
 async def _get_or_create_cart(db: AsyncSession, user_id: uuid.UUID) -> Cart:
     stmt = (
         select(Cart)
         .where(Cart.user_id == user_id)
-        .options(selectinload(Cart.items).selectinload(CartItem.variant).selectinload(ProductVariant.product))
+        .options(
+            joinedload(Cart.items)
+            .joinedload(CartItem.variant)
+            .joinedload(ProductVariant.product)
+            .load_only(Product.id, Product.title, Product.slug)  # Skips heavy embedding & description!
+        )
     )
-    cart = await db.scalar(stmt)
+    # .unique() is required when using joinedload() on a collection (Cart.items)
+    cart = (await db.scalars(stmt)).unique().first()
+
     if not cart:
-        cart = Cart(user_id=user_id)
+        cart = Cart(user_id=user_id, items=[])
         db.add(cart)
-        await db.commit()
-        cart = await db.scalar(stmt)
+        await db.commit()  # expire_on_commit=False keeps cart and cart.items=[] ready in RAM
+
     return cart
 
 
@@ -110,20 +116,51 @@ async def get_cart(
     return _serialize_cart(cart)
 
 
+
 @router.post("/items", response_model=CartOut)
 async def add_cart_item(
     payload: CartItemInput,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    variant = await db.scalar(select(ProductVariant).where(ProductVariant.id == payload.variant_id))
+    # 1. Fetch variant + lightweight product info in 1 single JOIN (needed for _serialize_cart later)
+    variant_stmt = (
+        select(ProductVariant)
+        .where(ProductVariant.id == payload.variant_id)
+        .options(
+            joinedload(ProductVariant.product).load_only(
+                Product.id, Product.title, Product.slug
+            )
+        )
+    )
+    variant = await db.scalar(variant_stmt)
     if not variant:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Variant not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Variant not found."
+        )
 
-    cart = await _get_or_create_cart(db, user.id)
+    # 2. Fetch existing cart + items in 1 query (avoid separate SELECT if cart exists)
+    cart_stmt = (
+        select(Cart)
+        .where(Cart.user_id == user.id)
+        .options(
+            joinedload(Cart.items)
+            .joinedload(CartItem.variant)
+            .joinedload(ProductVariant.product)
+            .load_only(Product.id, Product.title, Product.slug)
+        )
+    )
+    cart = (await db.scalars(cart_stmt)).unique().first()
+
+    if not cart:
+        cart = Cart(user_id=user.id, items=[])
+        db.add(cart)
+        await db.flush()  # Assigns cart.id without ending the transaction
+
+    # 3. Check stock and update or append item directly in memory
     existing = next((i for i in cart.items if i.variant_id == payload.variant_id), None)
-
     new_qty = (existing.quantity if existing else 0) + payload.quantity
+
     if new_qty > variant.stock_quantity:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -133,12 +170,19 @@ async def add_cart_item(
     if existing:
         existing.quantity = new_qty
     else:
-        db.add(CartItem(cart_id=cart.id, variant_id=payload.variant_id, quantity=payload.quantity))
+        new_item = CartItem(
+            cart_id=cart.id,
+            variant_id=payload.variant_id,
+            quantity=payload.quantity,
+        )
+        # Attach already-loaded relationship objects so _serialize_cart needs 0 extra queries!
+        new_item.variant = variant
+        cart.items.append(new_item)
+        db.add(new_item)
 
+    # 4. Commit once and serialize immediately (requires expire_on_commit=False in AsyncSessionLocal)
     await db.commit()
-    cart = await _get_or_create_cart(db, user.id)
     return _serialize_cart(cart)
-
 
 @router.patch("/items/{item_id}", response_model=CartOut)
 async def update_cart_item(
@@ -160,8 +204,9 @@ async def update_cart_item(
 
     item.quantity = payload.quantity
     await db.commit()
-    cart = await _get_or_create_cart(db, user.id)
     return _serialize_cart(cart)
+
+
 
 
 @router.delete("/items/{item_id}", response_model=CartOut)
@@ -175,10 +220,12 @@ async def delete_cart_item(
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cart item not found.")
 
+    # Remove from both the database and the in-memory cart.items list
+    cart.items.remove(item)
     await db.delete(item)
     await db.commit()
-    cart = await _get_or_create_cart(db, user.id)
     return _serialize_cart(cart)
+
 
 
 @router.post("/merge", response_model=CartOut)

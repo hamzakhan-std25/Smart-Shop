@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import uuid
@@ -6,11 +7,11 @@ import stripe
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, get_current_user_id
 from app.models.order import Order, OrderStatus
 from app.models.user import User
 from app.schemas.order import CheckoutRequest, CheckoutResponse, OrderOut
@@ -59,7 +60,9 @@ async def initiate_checkout(
             }
             for item in order.items
         ]
-        session = stripe.checkout.Session.create(
+        # Non-blocking Stripe API call so the FastAPI event loop stays free
+        session = await asyncio.to_thread(
+            stripe.checkout.Session.create,
             mode="payment",
             customer_email=user.email,
             line_items=line_items,
@@ -81,11 +84,9 @@ async def initiate_checkout(
             f"?order_id={order.id}&provider={payload.payment_provider}&ref={ref}&sig={sig}"
         )
 
-    refreshed = await db.scalar(
-        select(Order).where(Order.id == order.id).options(selectinload(Order.items))
-    )
+    # Removed redundant post-commit SELECT: expire_on_commit=False keeps order & order.items in RAM
     return CheckoutResponse(
-        order=OrderOut.model_validate(refreshed),
+        order=OrderOut.model_validate(order),
         checkout_url=checkout_url,
     )
 
@@ -121,11 +122,14 @@ async def stripe_webhook(
         if not order_id_str:
             return {"status": "ignored"}
 
-        order = await db.scalar(
-            select(Order)
-            .where(Order.id == uuid.UUID(order_id_str))
-            .options(selectinload(Order.items))
-        )
+        # Single JOIN query for order + items
+        order = (
+            await db.scalars(
+                select(Order)
+                .where(Order.id == uuid.UUID(order_id_str))
+                .options(joinedload(Order.items))
+            )
+        ).unique().first()
         if not order:
             return {"status": "order_not_found"}
 
@@ -167,11 +171,14 @@ async def local_payment_webhook(
     if not hmac.compare_digest(expected_sig, x_local_signature):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid HMAC signature.")
 
-    order = await db.scalar(
-        select(Order)
-        .where(Order.id == uuid.UUID(order_id_str))
-        .options(selectinload(Order.items))
-    )
+    # Single JOIN query for order + items
+    order = (
+        await db.scalars(
+            select(Order)
+            .where(Order.id == uuid.UUID(order_id_str))
+            .options(joinedload(Order.items))
+        )
+    ).unique().first()
     if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
 
@@ -196,30 +203,30 @@ async def local_payment_webhook(
 
 @router.get("/orders", response_model=list[OrderOut])
 async def list_my_orders(
-    user: User = Depends(get_current_user),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = (
         select(Order)
-        .where(Order.user_id == user.id)
-        .options(selectinload(Order.items))
+        .where(Order.user_id == user_id)
+        .options(joinedload(Order.items))
         .order_by(desc(Order.created_at))
     )
-    return list((await db.scalars(stmt)).all())
+    return list((await db.scalars(stmt)).unique().all())
 
 
 @router.get("/orders/{order_id}", response_model=OrderOut)
 async def get_my_order_detail(
     order_id: uuid.UUID,
-    user: User = Depends(get_current_user),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = (
         select(Order)
-        .where(Order.id == order_id, Order.user_id == user.id)
-        .options(selectinload(Order.items))
+        .where(Order.id == order_id, Order.user_id == user_id)
+        .options(joinedload(Order.items))
     )
-    order = await db.scalar(stmt)
+    order = (await db.scalars(stmt)).unique().first()
     if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
     return order

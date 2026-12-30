@@ -46,7 +46,7 @@ function LoginForm() {
 
   const fillDemoCustomer = () => {
     setIsSignup(false);
-    setEmail("demo@smartshop.demo");
+    setEmail("newdemo@gmail.com");
     setPassword("Demo1234!");
     setError(null);
   };
@@ -112,7 +112,7 @@ function LoginForm() {
                   Demo Account
                 </p>
                 <p className="mt-1 truncate text-[11px] text-[#5C6470]">
-                  <code className="font-semibold text-[#111315]">demo@smartshop.demo</code>
+                  <code className="font-semibold text-[#111315]">newdemo@gmail.com</code>
                   {" / "}
                   <code className="font-semibold text-[#111315]">Demo1234!</code>
                 </p>
