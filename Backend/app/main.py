@@ -1,4 +1,8 @@
 
+from time import time
+
+from requests import Request
+
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +33,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.middleware("http")
+async def add_process_time_header(request: Request, call_next):
+    start_time = time.perf_counter()
+    response = await call_next(request)
+    process_time = time.perf_counter() - start_time
+    response.headers["X-Process-Time"] = f"{process_time:.4f}s"
+    return response
+
+# Check the X-Process-Time header in your browser's DevTools Network tab:
+# • If the first request takes ~3–15s and the second immediate request takes ~0.1s, the bottleneck is cold starts (host + Neon waking up).
+# • If every request takes >0.5s, the bottleneck is region mismatch, missing indexes, or N+1 queries.
+
 
 
 @app.get("/health")
