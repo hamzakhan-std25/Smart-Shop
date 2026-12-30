@@ -1,6 +1,5 @@
 
-from time import time
-
+from time import perf_counter
 from requests import Request
 
 from fastapi import Depends, FastAPI
@@ -36,9 +35,9 @@ app.add_middleware(
 
 @app.middleware("http")
 async def add_process_time_header(request: Request, call_next):
-    start_time = time.perf_counter()
+    start_time = perf_counter()
     response = await call_next(request)
-    process_time = time.perf_counter() - start_time
+    process_time = perf_counter() - start_time
     response.headers["X-Process-Time"] = f"{process_time:.4f}s"
     return response
 
