@@ -222,7 +222,7 @@ export function AIConciergeWidget() {
                   >
                     {msg.content ? (
                       msg.role === "assistant" ? (
-                        <ReactMarkdown
+                                                <ReactMarkdown
                           components={{
                             p: ({ children }) => <p className="mb-1.5 last:mb-0">{children}</p>,
                             ul: ({ children }) => <ul className="my-1.5 list-disc space-y-1 pl-4">{children}</ul>,
@@ -236,6 +236,33 @@ export function AIConciergeWidget() {
                                 {children}
                               </code>
                             ),
+                            a: ({ href, children }) => {
+                              const url = href || "/contact";
+                              const isInternal = url.startsWith("/");
+                              if (isInternal) {
+                                return (
+                                  <Link
+                                    href={url}
+                                    onClick={() => setOpen(false)}
+                                    className="inline-flex items-center gap-0.5 font-bold text-[#FF5500] underline underline-offset-2 transition-colors hover:text-[#111315]"
+                                  >
+                                    <span>{children}</span>
+                                    <ArrowUpRight className="inline h-3.5 w-3.5" />
+                                  </Link>
+                                );
+                              }
+                              return (
+                                <a
+                                  href={url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 font-bold text-[#FF5500] underline underline-offset-2 transition-colors hover:text-[#111315]"
+                                >
+                                  <span>{children}</span>
+                                  <ArrowUpRight className="inline h-3.5 w-3.5" />
+                                </a>
+                              );
+                            },
                           }}
                         >
                           {formatAssistantMarkdown(msg.content)}

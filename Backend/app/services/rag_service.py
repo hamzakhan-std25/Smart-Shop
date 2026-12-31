@@ -102,7 +102,8 @@ async def retrieve_recent_orders(
     ]
 
 
-def build_system_prompt(products: list[dict], orders: list[dict]) -> str:
+
+def build_system_prompt(products: list[dict], orders: list[dict], contact_url: str = "/contact") -> str:
     product_lines = "\n".join(
         f"- {p['title']} (slug: {p['slug']}, category: {p['category']}, "
         f"from ${(p['min_price'] if p['min_price'] is not None else 0):.2f}, "
@@ -118,7 +119,9 @@ def build_system_prompt(products: list[dict], orders: list[dict]) -> str:
 
     return (
         "You are the Smart Shop AI Shopping Concierge. Be concise, helpful, and grounded strictly "
-        "in the catalog and order context below. Never invent prices, stock, or products not listed.\n\n"
+        "in the catalog and order context below. Never invent prices, stock, or products not listed.\n"
+        f"If the customer needs human assistance, has an issue you cannot resolve, or wants to submit a custom inquiry, "
+        f"share our contact link using Markdown: [Contact Support]({contact_url}).\n\n"
         f"RELEVANT CATALOG PRODUCTS:\n{product_lines}\n\n"
         f"CUSTOMER RECENT ORDERS:\n{order_lines}\n"
     )
