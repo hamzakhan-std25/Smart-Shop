@@ -67,3 +67,22 @@ async def require_admin(current_user: User = Depends(get_current_user)) -> User:
             detail="Admin privileges required.",
         )
     return current_user
+
+async def get_optional_user(
+    access_token: str | None = Cookie(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> User | None:
+    if not access_token:
+        return None
+    try:
+        payload = decode_token(access_token)
+        if payload.get("type") != "access":
+            return None
+        user_id = uuid.UUID(payload["sub"])
+    except (jwt.InvalidTokenError, KeyError, ValueError):
+        return None
+
+    user = await db.scalar(select(User).where(User.id == user_id))
+    if not user or not user.is_active:
+        return None
+    return user

@@ -26,3 +26,18 @@ class UserOut(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+
+
+class UserRegister(BaseModel):
+    full_name: str
+    email: EmailStr
+    password: str
+    session_id: str | None = None
+
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+    session_id: str | None = None

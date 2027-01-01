@@ -12,8 +12,10 @@ from sqlalchemy.orm import joinedload
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, get_current_user_id
+from app.models.catalog import ProductVariant  # adjust import path if yours is app.models.product
 from app.models.order import Order, OrderStatus
 from app.models.user import User
+from app.models.user_event import EventType, UserEvent
 from app.schemas.order import CheckoutRequest, CheckoutResponse, OrderOut
 from app.services.checkout_service import create_atomic_order
 from app.services.email_service import send_order_confirmation_email
@@ -25,6 +27,29 @@ def compute_local_hmac(order_id: str, status_str: str) -> str:
     payload = f"{order_id}:{status_str}".encode()
     secret = settings.LOCAL_PAYMENT_WEBHOOK_SECRET.encode("utf-8")
     return hmac.new(secret, payload, hashlib.sha256).hexdigest()
+
+
+async def _log_purchase_events(db: AsyncSession, order: Order) -> None:
+    """Record server-side purchase events after an order transitions to PAID."""
+    variant_ids = [item.variant_id for item in order.items if item.variant_id]
+    if not variant_ids:
+        return
+
+    product_ids = set(
+        (
+            await db.scalars(
+                select(ProductVariant.product_id).where(ProductVariant.id.in_(variant_ids))
+            )
+        ).all()
+    )
+    for product_id in product_ids:
+        db.add(
+            UserEvent(
+                user_id=order.user_id,
+                product_id=product_id,
+                event_type=EventType.PURCHASE,
+            )
+        )
 
 
 @router.post("/checkout", response_model=CheckoutResponse, status_code=status.HTTP_201_CREATED)
@@ -84,7 +109,6 @@ async def initiate_checkout(
             f"?order_id={order.id}&provider={payload.payment_provider}&ref={ref}&sig={sig}"
         )
 
-    # Removed redundant post-commit SELECT: expire_on_commit=False keeps order & order.items in RAM
     return CheckoutResponse(
         order=OrderOut.model_validate(order),
         checkout_url=checkout_url,
@@ -139,6 +163,7 @@ async def stripe_webhook(
 
         order.status = OrderStatus.PAID
         order.payment_reference = session_obj.get("id") or order.payment_reference
+        await _log_purchase_events(db, order)
         await db.commit()
 
         user = await db.scalar(select(User).where(User.id == order.user_id))
@@ -187,6 +212,7 @@ async def local_payment_webhook(
 
     if payment_status == "PAID":
         order.status = OrderStatus.PAID
+        await _log_purchase_events(db, order)
         await db.commit()
 
         user = await db.scalar(select(User).where(User.id == order.user_id))

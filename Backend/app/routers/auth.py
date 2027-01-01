@@ -1,8 +1,8 @@
 import uuid
 
 import jwt
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -16,6 +16,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.user import User, UserRole
+from app.models.user_event import UserEvent
 from app.schemas.user import UserLogin, UserOut, UserRegister
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -45,10 +46,24 @@ def _set_auth_cookies(response: Response, user: User) -> None:
     )
 
 
+async def _merge_guest_events(
+    db: AsyncSession, user_id: uuid.UUID, session_id: str | None
+) -> None:
+    if not session_id:
+        return
+    await db.execute(
+        update(UserEvent)
+        .where(UserEvent.session_id == session_id, UserEvent.user_id.is_(None))
+        .values(user_id=user_id)
+    )
+    await db.commit()
+
+
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: UserRegister,
     response: Response,
+    x_session_id: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     existing = await db.scalar(select(User).where(User.email == payload.email))
@@ -68,6 +83,8 @@ async def register(
     await db.commit()
     await db.refresh(user)
 
+    await _merge_guest_events(db, user.id, payload.session_id or x_session_id)
+
     _set_auth_cookies(response, user)
     return user
 
@@ -76,6 +93,7 @@ async def register(
 async def login(
     payload: UserLogin,
     response: Response,
+    x_session_id: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     user = await db.scalar(select(User).where(User.email == payload.email))
@@ -89,6 +107,8 @@ async def login(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is inactive.",
         )
+
+    await _merge_guest_events(db, user.id, payload.session_id or x_session_id)
 
     _set_auth_cookies(response, user)
     return user
