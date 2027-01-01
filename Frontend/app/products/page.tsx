@@ -12,6 +12,10 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import {
+  RecommendationRail,
+  RecommendedProduct,
+} from "@/components/RecommendationRail";
 
 interface Category {
   id: string;
@@ -65,6 +69,10 @@ function CatalogContent() {
   const [data, setData] = useState<PaginatedResponse>({ items: [], total: 0, page: 1, pages: 1 });
   const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
 
+  const [trending, setTrending] = useState<RecommendedProduct[]>([]);
+  const [newArrivals, setNewArrivals] = useState<RecommendedProduct[]>([]);
+  const [recsLoading, setRecsLoading] = useState(true);
+
   const queryString = useMemo(() => {
     const params = new URLSearchParams();
     if (category) params.set("category", category);
@@ -76,7 +84,9 @@ function CatalogContent() {
 
   const loading = loadedQuery !== queryString;
   const hasActiveFilters = Boolean(category || inStock || sort !== "newest");
-  const activeCategoryName = categories.find((c) => c.slug === category)?.name;
+  const activeCategory = categories.find((c) => c.slug === category);
+  const activeCategoryName = activeCategory?.name;
+  const activeCategoryId = activeCategory?.id;
 
   useEffect(() => {
     apiFetch<Category[]>("/api/v1/categories").then(setCategories).catch(() => {});
@@ -100,6 +110,36 @@ function CatalogContent() {
       ignore = true;
     };
   }, [queryString]);
+
+  // Fetch category-scoped Trending Now & New Arrivals rails
+  useEffect(() => {
+    let ignore = false;
+    setRecsLoading(true);
+
+    const catParam = activeCategoryId ? `&category_id=${encodeURIComponent(activeCategoryId)}` : "";
+
+    Promise.all([
+      apiFetch<{ items: RecommendedProduct[] }>(
+        `/api/v1/recommendations/trending?limit=4${catParam}`
+      ).catch(() => ({ items: [] })),
+      apiFetch<{ items: RecommendedProduct[] }>(
+        `/api/v1/recommendations/new-arrivals?limit=4${catParam}`
+      ).catch(() => ({ items: [] })),
+    ])
+      .then(([trendRes, newRes]) => {
+        if (!ignore) {
+          setTrending(trendRes.items);
+          setNewArrivals(newRes.items);
+        }
+      })
+      .finally(() => {
+        if (!ignore) setRecsLoading(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [activeCategoryId]);
 
   const updateParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams.toString());
@@ -339,6 +379,20 @@ function CatalogContent() {
             </button>
           </nav>
         )}
+
+        {/* Phase 5 Category-Scoped Recommendation Rails */}
+        <RecommendationRail
+          eyebrow={activeCategoryName ? `Top in ${activeCategoryName}` : "Velocity"}
+          title="Trending Now"
+          items={trending}
+          loading={recsLoading}
+        />
+        <RecommendationRail
+          eyebrow={activeCategoryName ? `New in ${activeCategoryName}` : "Latest Drop"}
+          title="New Arrivals"
+          items={newArrivals}
+          loading={recsLoading}
+        />
       </div>
     </main>
   );

@@ -17,6 +17,10 @@ import {
 } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import { apiFetch } from "@/lib/api";
+import {
+  RecommendationRail,
+  RecommendedProduct,
+} from "@/components/RecommendationRail";
 
 const FREE_SHIPPING_THRESHOLD = 120;
 
@@ -25,6 +29,8 @@ export function CartDrawer() {
   const { items, subtotal, isDrawerOpen, closeDrawer, updateQuantity, removeItem } = useCart();
   const [validating, setValidating] = useState(false);
   const [stockError, setStockError] = useState<string | null>(null);
+  const [crossSell, setCrossSell] = useState<RecommendedProduct[]>([]);
+  const [recsLoading, setRecsLoading] = useState(false);
 
   useEffect(() => {
     if (!isDrawerOpen) return;
@@ -34,6 +40,45 @@ export function CartDrawer() {
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [isDrawerOpen, closeDrawer]);
+
+  // Fetch cross-sell recommendations when the drawer opens or cart contents change
+  useEffect(() => {
+    if (!isDrawerOpen || items.length === 0) {
+      setCrossSell([]);
+      return;
+    }
+
+    let ignore = false;
+    setRecsLoading(true);
+
+    const uniqueSlugs = Array.from(new Set(items.map((i) => i.product_slug)));
+
+    Promise.all(
+      uniqueSlugs.map((slug) =>
+        apiFetch<{ id: string }>(`/api/v1/products/${slug}`)
+          .then((p) => p.id)
+          .catch(() => null)
+      )
+    )
+      .then((resolvedIds) => {
+        const productIds = resolvedIds.filter(Boolean) as string[];
+        const query = productIds.length > 0 ? `?product_ids=${encodeURIComponent(productIds.join(","))}&limit=2` : "?limit=2";
+        return apiFetch<{ items: RecommendedProduct[] }>(`/api/v1/recommendations/cart${query}`);
+      })
+      .then((res) => {
+        if (!ignore) setCrossSell(res.items || []);
+      })
+      .catch(() => {
+        if (!ignore) setCrossSell([]);
+      })
+      .finally(() => {
+        if (!ignore) setRecsLoading(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [isDrawerOpen, items]);
 
   if (!isDrawerOpen) return null;
 
@@ -132,7 +177,7 @@ export function CartDrawer() {
           </div>
         )}
 
-        {/* Cart Items */}
+        {/* Cart Items + Cross-Sell Rail */}
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {items.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center py-16 text-center">
@@ -155,95 +200,108 @@ export function CartDrawer() {
               </Link>
             </div>
           ) : (
-            <div className="divide-y divide-[#F1F3F5]">
-              {items.map((item) => {
-                const lineTotal = Number(item.unit_price) * item.quantity;
-                const isLowStock = item.available_stock > 0 && item.available_stock <= 3;
+            <>
+              <div className="divide-y divide-[#F1F3F5]">
+                {items.map((item) => {
+                  const lineTotal = Number(item.unit_price) * item.quantity;
+                  const isLowStock = item.available_stock > 0 && item.available_stock <= 3;
 
-                return (
-                  <div key={item.variant_id} className="flex gap-4 py-4 first:pt-1">
-                    <Link
-                      href={`/products/${item.product_slug}`}
-                      onClick={closeDrawer}
-                      className="aspect-[3/4] w-20 shrink-0 overflow-hidden bg-[#F1F3F5]"
-                    >
-                      {item.image_url ? (
-                        <img
-                          src={item.image_url}
-                          alt={item.product_title}
-                          className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-[#5C6470]/50">
-                          <Shirt className="h-5 w-5" />
-                        </div>
-                      )}
-                    </Link>
-
-                    <div className="flex min-w-0 flex-1 flex-col justify-between">
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <Link
-                            href={`/products/${item.product_slug}`}
-                            onClick={closeDrawer}
-                            className="line-clamp-2 text-sm font-bold leading-snug tracking-tight text-[#111315] hover:underline"
-                          >
-                            {item.product_title}
-                          </Link>
-                          <p className="shrink-0 text-sm font-bold tabular-nums text-[#111315]">
-                            ${lineTotal.toFixed(2)}
-                          </p>
-                        </div>
-
-                        <p className="mt-1 text-xs font-medium uppercase tracking-wider text-[#5C6470]">
-                          {item.color} <span className="mx-1 text-[#D1D5DB]">/</span> {item.size}
-                        </p>
-
-                        {isLowStock && (
-                          <p className="mt-1 text-[10px] font-bold uppercase tracking-wider text-[#FF5500]">
-                            Only {item.available_stock} left
-                          </p>
+                  return (
+                    <div key={item.variant_id} className="flex gap-4 py-4 first:pt-1">
+                      <Link
+                        href={`/products/${item.product_slug}`}
+                        onClick={closeDrawer}
+                        className="aspect-[3/4] w-20 shrink-0 overflow-hidden bg-[#F1F3F5]"
+                      >
+                        {item.image_url ? (
+                          <img
+                            src={item.image_url}
+                            alt={item.product_title}
+                            className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-[#5C6470]/50">
+                            <Shirt className="h-5 w-5" />
+                          </div>
                         )}
-                      </div>
+                      </Link>
 
-                      <div className="mt-3 flex items-center justify-between">
-                        <div className="inline-flex items-center border border-[#D8DCE2] bg-[#F8F9FA]">
-                          <button
-                            type="button"
-                            aria-label={`Decrease quantity of ${item.product_title}`}
-                            onClick={() => updateQuantity(item.variant_id, item.quantity - 1)}
-                            className="flex h-8 w-8 items-center justify-center text-[#111315] transition-colors hover:bg-[#E5E7EB]"
-                          >
-                            <Minus className="h-3 w-3" />
-                          </button>
-                          <span className="w-8 text-center text-xs font-bold tabular-nums text-[#111315]">
-                            {item.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Increase quantity of ${item.product_title}`}
-                            onClick={() => updateQuantity(item.variant_id, item.quantity + 1)}
-                            disabled={item.quantity >= item.available_stock}
-                            className="flex h-8 w-8 items-center justify-center text-[#111315] transition-colors hover:bg-[#E5E7EB] disabled:cursor-not-allowed disabled:opacity-35"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
+                      <div className="flex min-w-0 flex-1 flex-col justify-between">
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <Link
+                              href={`/products/${item.product_slug}`}
+                              onClick={closeDrawer}
+                              className="line-clamp-2 text-sm font-bold leading-snug tracking-tight text-[#111315] hover:underline"
+                            >
+                              {item.product_title}
+                            </Link>
+                            <p className="shrink-0 text-sm font-bold tabular-nums text-[#111315]">
+                              ${lineTotal.toFixed(2)}
+                            </p>
+                          </div>
+
+                          <p className="mt-1 text-xs font-medium uppercase tracking-wider text-[#5C6470]">
+                            {item.color} <span className="mx-1 text-[#D1D5DB]">/</span> {item.size}
+                          </p>
+
+                          {isLowStock && (
+                            <p className="mt-1 text-[10px] font-bold uppercase tracking-wider text-[#FF5500]">
+                              Only {item.available_stock} left
+                            </p>
+                          )}
                         </div>
 
-                        <button
-                          type="button"
-                          aria-label={`Remove ${item.product_title}`}
-                          onClick={() => removeItem(item.variant_id)}
-                          className="p-1.5 text-[#5C6470] transition-colors hover:text-[#FF5500]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="mt-3 flex items-center justify-between">
+                          <div className="inline-flex items-center border border-[#D8DCE2] bg-[#F8F9FA]">
+                            <button
+                              type="button"
+                              aria-label={`Decrease quantity of ${item.product_title}`}
+                              onClick={() => updateQuantity(item.variant_id, item.quantity - 1)}
+                              className="flex h-8 w-8 items-center justify-center text-[#111315] transition-colors hover:bg-[#E5E7EB]"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <span className="w-8 text-center text-xs font-bold tabular-nums text-[#111315]">
+                              {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Increase quantity of ${item.product_title}`}
+                              onClick={() => updateQuantity(item.variant_id, item.quantity + 1)}
+                              disabled={item.quantity >= item.available_stock}
+                              className="flex h-8 w-8 items-center justify-center text-[#111315] transition-colors hover:bg-[#E5E7EB] disabled:cursor-not-allowed disabled:opacity-35"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            aria-label={`Remove ${item.product_title}`}
+                            onClick={() => removeItem(item.variant_id)}
+                            className="p-1.5 text-[#5C6470] transition-colors hover:text-[#FF5500]"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+
+              {/* Phase 5 Cross-Sell Rail */}
+              <div onClick={closeDrawer}>
+                <RecommendationRail
+                  compact
+                  eyebrow="Complete the Kit"
+                  title="Complete Your Order"
+                  items={crossSell}
+                  loading={recsLoading}
+                />
+              </div>
+            </>
           )}
         </div>
 

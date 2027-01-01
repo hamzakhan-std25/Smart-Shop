@@ -9,6 +9,7 @@ import {
   Sparkles,
   Truck,
 } from "lucide-react";
+import { HomeRecommendations } from "@/components/HomeRecommendations"; 
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -223,6 +224,10 @@ export default async function HomePage() {
             )}
           </Suspense>
         </section>
+
+
+        {/* Phase 5 Recommendation Rails */}
+        <HomeRecommendations />
       </div>
     </main>
   );

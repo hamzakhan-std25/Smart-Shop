@@ -15,6 +15,13 @@ import {
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useCart } from "@/context/CartContext";
+import { useTrackEvent } from "@/hooks/useTrackEvent";
+import {
+  RecommendationRail,
+  RecommendedProduct
+} from "@/components/RecommendationRail";
+import { recordRecentlyViewed, useRecentlyViewed } from "@/hooks/useRecentlyViewed";
+import { useCartProductIds } from "@/hooks/useCartProductIds";
 
 interface Variant {
   id: string;
@@ -51,16 +58,73 @@ export default function ProductDetailPage() {
   const [adding, setAdding] = useState(false);
   const [justAdded, setJustAdded] = useState(false);
   const [showSizeGuide, setShowSizeGuide] = useState(false);
+  const [similar, setSimilar] = useState<RecommendedProduct[]>([]);
+  const [together, setTogether] = useState<RecommendedProduct[]>([]);
+  const recentlyViewed = useRecentlyViewed(product?.id);
+  const { track } = useTrackEvent();
+  const cartProductIds = useCartProductIds();
+  const excludeQuery = cartProductIds.length > 0 ? cartProductIds.join(",") : "";
 
+
+  // Load product details & record view once per slug
   useEffect(() => {
+    let ignore = false;
+
     apiFetch<ProductDetail>(`/api/v1/products/${slug}`).then((data) => {
+      if (ignore) return;
+
+      recordRecentlyViewed({
+        id: data.id,
+        slug: data.slug,
+        title: data.title,
+        min_price: data.variants[0] ? Number(data.variants[0].price) : null,
+        primary_image: data.variants[0]?.image_url ?? null,
+        in_stock: data.variants.some((v) => v.stock_quantity > 0),
+      });
+
       setProduct(data);
       if (data.variants.length > 0) {
         setSelectedColor(data.variants[0].color);
         setSelectedSize(data.variants[0].size);
       }
+
+      track(data.id, "view", 1500);
     });
-  }, [slug]);
+
+    return () => {
+      ignore = true;
+    };
+  }, [slug, track]);
+
+
+  // Load Similar & Frequently Bought Together with live cart exclusions
+  useEffect(() => {
+    if (!product?.id) return;
+    let ignore = false;
+
+    const excludeParam = excludeQuery
+      ? `&exclude=${encodeURIComponent(excludeQuery)}`
+      : "";
+
+    Promise.all([
+      apiFetch<{ items: RecommendedProduct[] }>(
+        `/api/v1/recommendations/product/${product.id}/similar?limit=4${excludeParam}`
+      ).catch(() => ({ items: [] })),
+      apiFetch<{ items: RecommendedProduct[] }>(
+        `/api/v1/recommendations/product/${product.id}/together?limit=4${excludeParam}`
+      ).catch(() => ({ items: [] })),
+    ]).then(([simRes, togRes]) => {
+      if (!ignore) {
+        setSimilar(simRes.items);
+        setTogether(togRes.items);
+      }
+    });
+
+    return () => {
+      ignore = true;
+    };
+  }, [product?.id, excludeQuery]);
+
 
   const colors = useMemo(
     () => (product ? Array.from(new Set(product.variants.map((v) => v.color))) : []),
@@ -146,6 +210,7 @@ export default function ProductDetailPage() {
         available_stock: activeVariant.stock_quantity,
         image_url: activeVariant.image_url,
       });
+      track(product.id, "cart_add");
       setJustAdded(true);
       setTimeout(() => setJustAdded(false), 1800);
     } finally {
@@ -192,13 +257,12 @@ export default function ProductDetailPage() {
               )}
 
               <span
-                className={`absolute left-3 top-3 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] ${
-                  !isInStock
+                className={`absolute left-3 top-3 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] ${!isInStock
+                  ? "bg-[#FF5500] text-[#FFFFFF]"
+                  : isLowStock
                     ? "bg-[#FF5500] text-[#FFFFFF]"
-                    : isLowStock
-                      ? "bg-[#FF5500] text-[#FFFFFF]"
-                      : "bg-[#111315]/90 text-[#C6FF00]"
-                }`}
+                    : "bg-[#111315]/90 text-[#C6FF00]"
+                  }`}
               >
                 {!isInStock
                   ? "Out of Stock"
@@ -217,11 +281,10 @@ export default function ProductDetailPage() {
                       key={img.url}
                       type="button"
                       onClick={() => handleColorSelect(img.color)}
-                      className={`aspect-[3/4] w-16 shrink-0 overflow-hidden border bg-[#F1F3F5] transition-all duration-200 ${
-                        isActive
-                          ? "border-[#111315] ring-1 ring-[#111315]"
-                          : "border-[#E5E7EB] opacity-70 hover:opacity-100"
-                      }`}
+                      className={`aspect-[3/4] w-16 shrink-0 overflow-hidden border bg-[#F1F3F5] transition-all duration-200 ${isActive
+                        ? "border-[#111315] ring-1 ring-[#111315]"
+                        : "border-[#E5E7EB] opacity-70 hover:opacity-100"
+                        }`}
                     >
                       <img
                         src={img.url}
@@ -272,11 +335,10 @@ export default function ProductDetailPage() {
                         key={c}
                         type="button"
                         onClick={() => handleColorSelect(c)}
-                        className={`border px-3.5 py-2 text-xs font-bold uppercase tracking-wider transition-all duration-200 ${
-                          active
-                            ? "border-[#111315] bg-[#111315] text-[#FFFFFF]"
-                            : "border-[#D8DCE2] bg-[#F8F9FA] text-[#111315] hover:border-[#111315]"
-                        }`}
+                        className={`border px-3.5 py-2 text-xs font-bold uppercase tracking-wider transition-all duration-200 ${active
+                          ? "border-[#111315] bg-[#111315] text-[#FFFFFF]"
+                          : "border-[#D8DCE2] bg-[#F8F9FA] text-[#111315] hover:border-[#111315]"
+                          }`}
                       >
                         {c}
                       </button>
@@ -316,13 +378,12 @@ export default function ProductDetailPage() {
                         type="button"
                         disabled={!comboInStock}
                         onClick={() => setSelectedSize(s)}
-                        className={`border py-2.5 text-xs font-bold uppercase tracking-wider tabular-nums transition-all duration-200 ${
-                          !comboInStock
-                            ? "cursor-not-allowed border-[#E5E7EB] bg-[#F8F9FA] text-[#9CA3AF] line-through"
-                            : active
-                              ? "border-[#111315] bg-[#111315] text-[#FFFFFF]"
-                              : "border-[#D8DCE2] bg-[#F8F9FA] text-[#111315] hover:border-[#111315]"
-                        }`}
+                        className={`border py-2.5 text-xs font-bold uppercase tracking-wider tabular-nums transition-all duration-200 ${!comboInStock
+                          ? "cursor-not-allowed border-[#E5E7EB] bg-[#F8F9FA] text-[#9CA3AF] line-through"
+                          : active
+                            ? "border-[#111315] bg-[#111315] text-[#FFFFFF]"
+                            : "border-[#D8DCE2] bg-[#F8F9FA] text-[#111315] hover:border-[#111315]"
+                          }`}
                       >
                         {s}
                       </button>
@@ -372,6 +433,23 @@ export default function ProductDetailPage() {
             </div>
           </div>
         </div>
+
+        <RecommendationRail
+          eyebrow="Complete the Kit"
+          title="Frequently Bought Together"
+          items={together}
+        />
+        <RecommendationRail
+          eyebrow="Vector Match"
+          title="Similar Items"
+          items={similar}
+        />
+        <RecommendationRail
+          eyebrow="Your History"
+          title="Recently Viewed"
+          items={recentlyViewed.slice(0, 4)}
+        />
+
       </div>
 
       {/* Mobile Sticky Bottom Add-to-Bag Bar */}
