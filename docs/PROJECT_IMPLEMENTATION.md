@@ -244,3 +244,68 @@ A complete, end-to-end roadmap for building and deploying a full-stack eCommerce
   * \[ \] Add a friendly cold-start banner/loader on the frontend when waking up the free-tier Render instance.
 
   * \[ \] Add a demo credentials banner (test customer + admin logins) and an "Architecture Overview" modal highlighting concurrency locking, hybrid `pgvector` search, and streaming RAG.
+
+  ## Phase 5: Hybrid Product Recommendation System
+
+**Goal:** Add a scalable, cold-start-safe recommendation engine powered by lightweight event tracking, `pgvector` embeddings, and SQL order co-occurrence—delivering personalized discovery on Day 1 and automatically improving as customer data grows.
+
+### 5.1 Event Tracking & Session Merge Foundation
+
+* [ ] **Create `UserEvent` Model** (`id`, `user_id` nullable FK to `User`, `session_id` for guests, `product_id` FK to `Product`, `event_type` [`view` | `cart_add` | `wishlist` | `purchase`], `created_at`).
+* [ ] **Add Performance Indexes:** Create composite indexes on `(product_id, event_type, created_at)`, `(user_id, created_at DESC)`, and `(session_id, created_at DESC)` to keep velocity and history queries fast.
+* [ ] **Run Alembic Migration** for the `user_events` table (`alembic revision --autogenerate -m "add user events"`).
+* [ ] **Build Event Ingestion Endpoint (`POST /api/v1/events`):**
+  * [ ] Accept `product_id`, `event_type`, and guest `session_id` (or read `user_id` from the auth cookie).
+  * [ ] Deduplicate identical `view` events from the same `user_id` or `session_id` for the same product within a 15–30 minute window to prevent refresh-spam from skewing rankings.
+* [ ] **Integrate Intent Weighting** across the recommendation service:
+  * [ ] `purchase` = **5**
+  * [ ] `wishlist` = **4**
+  * [ ] `cart_add` = **3**
+  * [ ] `view` = **1**
+* [ ] **Hook Guest-to-User Session Merge into Auth:** In `POST /api/v1/auth/login` and `POST /api/v1/auth/register`, backfill `user_id` on existing `UserEvent` rows matching the guest's `session_id` so pre-login browsing immediately feeds authenticated personalization.
+* [ ] **Log Server-Side `purchase` Events:** Trigger `UserEvent(event_type="purchase")` inside the payment webhook handler once an order transitions to `PAID`.
+* [ ] **Add Frontend Tracking Hook:** Create a lightweight debounced hook (`useTrackEvent`) in Next.js to fire `view` events on `/products/[slug]` (filtering accidental clicks) and emit `cart_add` / `wishlist` events.
+
+### 5.2 Unified Recommendation Service & Endpoints
+
+* [ ] **Create `app/services/recommendations.py`** returning a consistent payload including a `reason` tag (`similar_style`, `trending`, `new_arrival`, `based_on_history`, `frequently_bought_together`, `cross_sell`) so the UI never needs changes when ranking logic upgrades.
+* [ ] **Strict Merchandising Guardrails:** Enforce `is_active == True`, `stock_quantity > 0`, and deduplication (exclude current PDP product and items already in the user's cart) across all endpoints.
+* [ ] **Build "Similar Items" (`GET /api/v1/recommendations/product/{product_id}/similar`):**
+  * [ ] Query the `pgvector` HNSW index (768-dim cosine distance `<=>`) for nearest-neighbor products in the same or adjacent categories.
+  * [ ] Apply a soft price-band boost (prioritizing items within `±30%` of the anchor product's price).
+  * [ ] *(At Scale)* Re-rank top-N vector candidates by CTR and conversion rate from `UserEvent`.
+* [ ] **Build "Trending Now" (`GET /api/v1/recommendations/trending?category_id=&limit=8`):**
+  * [ ] **Day 1 Fallback:** Return `is_featured` products and newest arrivals when event volume is low.
+  * [ ] **At Scale:** Rank by time-decayed weighted `UserEvent` velocity over a rolling 7–30 day window, with optional `category_id` filtering for category pages.
+* [ ] **Build "New Arrivals" (`GET /api/v1/recommendations/new-arrivals?limit=8`):**
+  * [ ] Fast indexed query (`WHERE is_active = true ORDER BY created_at DESC LIMIT 8`) so newly added items get dedicated visibility independent of bestseller volume.
+* [ ] **Build "Picked for You" (`GET /api/v1/recommendations/home`):**
+  * [ ] **Day 1:** Compute a normalized **User Taste Vector** by taking the weighted average of the 768-dim embeddings from the user's last 5–10 interacted items (dividing by total weight / L2-normalizing before cosine distance), skipping products where `embedding IS NULL`.
+  * [ ] Exclude already purchased, carted, and recently viewed items.
+  * [ ] Automatically fall back to **Trending Now** when the user/guest has zero events.
+  * [ ] *(At Scale)* Blend the Taste Vector with Item-to-Item Collaborative Filtering (*"Users who bought X also bought Y"*) from the weighted `UserEvent` matrix.
+* [ ] **Build "Frequently Bought Together" / Cart Cross-Sell (`GET /api/v1/recommendations/product/{product_id}/together` & `GET /api/v1/recommendations/cart`):**
+  * [ ] **Day 1:** Use curated cross-category pairing rules (e.g., *Jackets / Hoodies → Caps, Shorts, Accessories*) filtered to lower-priced add-ons (`price < anchor_price`).
+  * [ ] **At Scale:** Query SQL order co-occurrence on `OrderItem` (products bought together inside the same completed `Order`), dynamically blending with category rules when an item has fewer than 5–10 paired orders.
+
+### 5.3 Next.js Storefront Integration & Continuity
+
+* [ ] **Build "Recently Viewed" Continuity Rail:**
+  * [ ] Store the last 10 viewed product snapshots (`id`, `slug`, `title`, `price`, `image_url`) in `localStorage` for instant Day 1 rendering with zero extra DB load.
+  * [ ] Silently revalidate live `price` and `stock_quantity > 0` in the background so stale snapshots are never shown as available.
+  * [ ] *(Authenticated Sync)* Hydrate and sync the strip from `UserEvent (event_type = 'view')` once logged in for cross-device continuity.
+* [ ] **Wire Recommendation Rails to Pages:**
+  * [ ] **Homepage (`/`):** *Picked for You*, *Trending Now*, *New Arrivals*, and *Recently Viewed*.
+  * [ ] **Product Detail Page (`/products/[slug]`):** *Similar Items*, *Frequently Bought Together*, and *Recently Viewed*.
+  * [ ] **Category Pages (`/products?category=...`):** Category-scoped *Trending Now* and *New Arrivals* rails.
+  * [ ] **Cart Drawer:** *Complete Your Order / Cross-Sell* (excluding items already in the cart).
+* [ ] **Add Recommendation Cards Metadata Badges:** Display subtle, honest labels based on the API `reason` field (e.g., *"Picked for you"*, *"Frequently bought together"*, *"Trending"*).
+
+### 5.4 Caching, Testing & Portfolio Polish
+
+* [ ] **Add Short-TTL Caching:** Cache *Trending Now*, *New Arrivals*, and item-level *Similar Items* (5–30 min TTL) so recommendation rails respond in under ~200ms.
+* [ ] **Add Targeted Pytest Suite (`test/test_recommendations.py`):**
+  * [ ] Test cold-start fallback (empty `UserEvent` table returns `Trending` / `featured`).
+  * [ ] Test view deduplication and guest-to-user session merge on login.
+  * [ ] Test strict out-of-stock (`stock_quantity == 0`) exclusion and cart deduplication.
+  * [ ] Test Taste Vector normalization and `embedding IS NULL` fallback safety.
